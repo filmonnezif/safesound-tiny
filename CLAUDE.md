@@ -9,11 +9,11 @@ Constraints from the user:
 - Public datasets only; the user cannot record their own audio.
 - Heavy compute on Google Colab only (the laptop is weak). Local code stays light.
 - Classical DSP must play a visible, credible role.
-- No board on hand yet: deployment numbers come from QEMU / host builds and are
-  labelled "estimated" unless measured on hardware.
+- The ESP32-S3 board is on hand: label deployment numbers "estimated" unless measured on it
+  (power: firmware/tools/power).
 - Follow [docs/protocol.md](docs/protocol.md): the real test set is locked; tune on
   the tuning set only.
-- Author block stays "Anonymous" until the user gives names.
+- Authors: Filmon Nezif, Blen Assefa, Nafyad Dagim (co-first), Imdad Rizvi (supervisor).
 
 Pipeline on Colab (all resumable from Drive): `safesound.data` (stores) -> `safesound.phase1`
 -> `safesound.phases 2|3|4` -> `safesound.phase5` -> `safesound.export`; `safesound.report` and

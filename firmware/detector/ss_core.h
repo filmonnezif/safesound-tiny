@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "model.h"
+#ifdef ESP_PLATFORM
+#include "dsps_fft2r.h"            // esp-dsp: assembly radix-2 FFT for the S3 (~4x faster)
+#endif
 
 #ifndef SS_ALLOC
 #define SS_ALLOC(n) malloc(n)
@@ -25,6 +28,7 @@ static float ss_win[SS_NFFT];
 static float ss_fb[SS_MELS][SS_BINS];
 static float ss_cos[SS_NFFT / 2], ss_sin[SS_NFFT / 2];
 static float *ss_bufA, *ss_bufB;
+static int ss_mlo[SS_MELS], ss_mhi[SS_MELS];   // non-zero bins of each mel filter
 
 static double ss_hz2mel(double f) { return 2595.0 * log10(1.0 + f / 700.0); }
 static double ss_mel2hz(double m) { return 700.0 * (pow(10.0, m / 2595.0) - 1.0); }
@@ -45,14 +49,21 @@ static int ss_init(void) {
       double v = fmax(0.0, fmin(up, down)) * 2.0 / (edges[m + 2] - edges[m]);
       ss_fb[m][k] = (float)v;
     }
+  for (int m = 0; m < SS_MELS; m++) {
+    ss_mlo[m] = SS_BINS; ss_mhi[m] = 0;
+    for (int k = 0; k < SS_BINS; k++) if (ss_fb[m][k] != 0.0f) { if (k < ss_mlo[m]) ss_mlo[m] = k; ss_mhi[m] = k + 1; }
+  }
+#ifdef ESP_PLATFORM
+  if (dsps_fft2r_init_fc32(NULL, SS_NFFT) != ESP_OK) return 0;
+#endif
   size_t n = (size_t)SS_WIDTH * 20 * 50 * sizeof(float);
   ss_bufA = (float *)SS_ALLOC(n);
   ss_bufB = (float *)SS_ALLOC(n);
   return ss_bufA && ss_bufB;
 }
 
-// in-place complex FFT of length SS_NFFT
-static void ss_fft(float *re, float *im) {
+// in-place complex FFT of length SS_NFFT (plain C; the reference)
+static void ss_fft_c(float *re, float *im) {
   const int n = SS_NFFT;
   for (int i = 1, j = 0; i < n; i++) {
     int bit = n >> 1;
@@ -72,6 +83,18 @@ static void ss_fft(float *re, float *im) {
   }
 }
 
+#ifdef ESP_PLATFORM
+static void ss_fft(float *re, float *im) {         // same transform via esp-dsp
+  static float z[2 * SS_NFFT] __attribute__((aligned(16)));
+  for (int i = 0; i < SS_NFFT; i++) { z[2 * i] = re[i]; z[2 * i + 1] = im[i]; }
+  dsps_fft2r_fc32(z, SS_NFFT);
+  dsps_bit_rev_fc32(z, SS_NFFT);
+  for (int i = 0; i < SS_NFFT; i++) { re[i] = z[2 * i]; im[i] = z[2 * i + 1]; }
+}
+#else
+#define ss_fft ss_fft_c
+#endif
+
 // one frame: x = 512 samples in [-1, 1] -> 40 log-mel values
 static void ss_frame(const float *x, float *mel) {
   static float re[SS_NFFT], im[SS_NFFT], pw[SS_BINS];
@@ -80,7 +103,7 @@ static void ss_frame(const float *x, float *mel) {
   for (int k = 0; k < SS_BINS; k++) pw[k] = re[k] * re[k] + im[k] * im[k];
   for (int m = 0; m < SS_MELS; m++) {
     float e = 0;
-    for (int k = 0; k < SS_BINS; k++) e += ss_fb[m][k] * pw[k];
+    for (int k = ss_mlo[m]; k < ss_mhi[m]; k++) e += ss_fb[m][k] * pw[k];   // zeros skipped: same sum
     mel[m] = logf(e + 1.0f);
   }
 }
